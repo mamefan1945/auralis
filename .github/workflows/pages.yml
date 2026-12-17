@@ -20,6 +20,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # Fetch the branch ref rather than the event SHA. This avoids
+          # checkout failures when the pushed commit SHA is not fetchable.
+          ref: ${{ github.ref }}
       - name: Configure Pages
         uses: actions/configure-pages@v5
       - name: Upload site
