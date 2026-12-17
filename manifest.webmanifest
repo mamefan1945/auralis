@@ -1,0 +1,18 @@
+{
+  "name": "Auralis — See the Sound",
+  "short_name": "Auralis",
+  "description": "Live audio pitch visualizer",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#080d16",
+  "theme_color": "#080d16",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
