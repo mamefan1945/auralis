@@ -32,14 +32,14 @@ function detectPitch(data,sampleRate){
  // Pick the first convincing trough, then follow it to its local minimum.
  let tau=-1;
  for(let lag=minLag;lag<maxLag;lag++){
-  if(cmnd[lag]<.18){
+  if(cmnd[lag]<.22){
    tau=lag;
    while(tau+1<maxLag&&cmnd[tau+1]<cmnd[tau])tau++;
    break;
   }
  }
  if(tau<0){
-  let best=.32;
+  let best=.35;
   for(let lag=minLag;lag<=maxLag;lag++)if(cmnd[lag]<best){best=cmnd[lag];tau=lag}
  }
  if(tau<0)return {pitch:null,rms,confidence:0};
@@ -51,10 +51,10 @@ function detectPitch(data,sampleRate){
 }
 function addSample(t,pitch,volume){state.history.push({t,pitch,volume});const cutoff=t-(+ui.trail.value*1000);while(state.history.length&&state.history[0].t<cutoff)state.history.shift()}
 function frame(now){if(!state.running)return;state.raf=requestAnimationFrame(frame);if(!state.frozen&&now-state.last>24){state.last=now;state.analyser.getFloatTimeDomainData(state.buffer);const result=detectPitch(state.buffer,state.audio.sampleRate);const smooth=+ui.smoothing.value/100;
- if(result.pitch&&result.confidence>=.75){
+ if(result.pitch&&result.confidence>=.65){
   const jump=!state.pitch||Math.abs(Math.log2(result.pitch/state.pitch))>.08;
   if(jump){
-   if(state.candidatePitch&&Math.abs(Math.log2(result.pitch/state.candidatePitch))<.025){state.candidateFrames++;state.candidatePitch=state.candidatePitch*.5+result.pitch*.5}
+   if(state.candidatePitch&&Math.abs(Math.log2(result.pitch/state.candidatePitch))<.06){state.candidateFrames++;state.candidatePitch=state.candidatePitch*.5+result.pitch*.5}
    else{state.candidatePitch=result.pitch;state.candidateFrames=1}
    if(state.candidateFrames>=2){state.pitch=result.pitch;state.candidatePitch=null;state.candidateFrames=0}
   }else{
