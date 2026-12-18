@@ -4,8 +4,9 @@
 
 ## Features
 
-- Live microphone pitch tracking using Web Audio API autocorrelation.
+- Live microphone pitch tracking using a windowed YIN detector.
 - Pitch mapped vertically; recent history mapped horizontally.
+- Median-based temporal stabilization with confirmation of large note changes.
 - Volume-responsive trace brightness and leading-dot glow.
 - Adjustable history duration (1–20 seconds), pitch range, smoothing, and input threshold.
 - Freeze/resume, clear history, responsive layout, and PWA install support.
@@ -21,9 +22,13 @@ python -m http.server 8000
 
 Then open http://localhost:8000.
 
-## Notes
+## Detection notes
 
-This first foundation uses a lightweight autocorrelation detector. Accuracy depends on the source, microphone, and room; noisy or polyphonic signals can produce unstable readings. Microphone capture and pitch analysis are kept separate from canvas rendering, so visual settings do not restart microphone capture.
+The detector analyzes a full 8192-sample window after four-to-one decimation. It removes DC, tapers the analysis window, uses YIN cumulative-mean normalization, and applies a confidence gate. The sensitivity control sets the input RMS floor; smoothing changes the temporal median and note-change hysteresis. Unreliable frames create gaps in the trace while the marker remains at the last reliable pitch.
+
+## Deployment
+
+GitHub Pages deploys on pushes and manual dispatch. A five-minute scheduled check is also enabled as a fallback for commits created through integrations that do not emit push events; it deploys only when the main-branch commit differs from the last successful deployment.
 
 ## Project
 

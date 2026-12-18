@@ -3,38 +3,52 @@
  */
 (() => {
   class YinPitchDetector {
-    constructor(sampleRate=12000,minHz=25,maxHz=5000,threshold=.15){this.sampleRate=sampleRate;this.minHz=minHz;this.maxHz=maxHz;this.threshold=threshold;}
+    constructor(sampleRate=12000,minHz=30,maxHz=2200,threshold=.16){this.sampleRate=sampleRate;this.minHz=minHz;this.maxHz=maxHz;this.threshold=threshold;this.rmsFloor=.001;}
     setFrequencyRange(min,max){if(!(min>0&&max>min&&max<this.sampleRate/2))throw Error("Invalid pitch range");this.minHz=min;this.maxHz=max;}
-    setThreshold(v){if(v<.05||v>.35)throw Error("Threshold must be 0.05–0.35");this.threshold=v;}
+    setThreshold(v){this.threshold=Math.max(.08,Math.min(.30,v));}
+    setRmsFloor(v){this.rmsFloor=Math.max(.0001,Math.min(.2,v));}
     estimate(samples){
-      if(samples.length<2048)return null;
-      let mean=0;for(const x of samples)mean+=x;mean/=samples.length;
-      let energy=0;for(const x of samples){const v=x-mean;energy+=v*v;}
-      const rms=Math.sqrt(energy/samples.length);if(rms<.0004)return null;
-      const minTau=Math.max(2,Math.floor(this.sampleRate/this.maxHz)),maxTau=Math.min(Math.floor(samples.length/2),Math.floor(this.sampleRate/this.minHz));
+      const n=samples.length;if(n<1024)return null;
+      let mean=0;for(let i=0;i<n;i++)mean+=samples[i];mean/=n;
+      let energy=0;for(let i=0;i<n;i++){const v=samples[i]-mean;energy+=v*v;}
+      const rms=Math.sqrt(energy/n);if(rms<this.rmsFloor*.45)return null;
+      const minTau=Math.max(2,Math.floor(this.sampleRate/this.maxHz)),maxTau=Math.min(Math.floor(n/2),Math.ceil(this.sampleRate/this.minHz));
       if(maxTau<=minTau+2)return null;
       const diff=new Float64Array(maxTau+1);
-      for(let tau=1;tau<=maxTau;tau++){let sum=0;for(let i=0,limit=samples.length-tau;i<limit;i++){const d=(samples[i]-mean)-(samples[i+tau]-mean);sum+=d*d;}diff[tau]=sum;}
+      // Remove DC and taper the analysis edges to reduce attack/transient leakage.
+      const centered=new Float32Array(n);
+      for(let i=0;i<n;i++)centered[i]=(samples[i]-mean)*(.5-.5*Math.cos(2*Math.PI*i/(n-1)));
+      for(let tau=1;tau<=maxTau;tau++){let sum=0;const limit=n-tau;for(let i=0;i<limit;i++){const d=centered[i]-centered[i+tau];sum+=d*d;}diff[tau]=sum;}
       const cmnd=new Float64Array(maxTau+1);cmnd[0]=1;let running=0;
       for(let tau=1;tau<=maxTau;tau++){running+=diff[tau];cmnd[tau]=running>0?diff[tau]*tau/running:1;}
       let candidate=-1;
       for(let tau=minTau;tau<=maxTau;tau++){if(cmnd[tau]<this.threshold){while(tau+1<=maxTau&&cmnd[tau+1]<cmnd[tau])tau++;candidate=tau;break;}}
-      if(candidate<0){let best=minTau;for(let i=minTau;i<=maxTau;i++)if(cmnd[i]<cmnd[best])best=i;if(cmnd[best]>.35)return null;candidate=best;}
-      const l=diff[Math.max(minTau,candidate-1)],c=diff[candidate],r=diff[Math.min(maxTau,candidate+1)],den=l-2*c+r;
+      if(candidate<0){let best=minTau;for(let i=minTau+1;i<=maxTau;i++)if(cmnd[i]<cmnd[best])best=i;if(cmnd[best]>.30)return null;candidate=best;}
+      const l=cmnd[Math.max(minTau,candidate-1)],c=cmnd[candidate],r=cmnd[Math.min(maxTau,candidate+1)],den=l-2*c+r;
       const shift=Math.abs(den)>1e-12?Math.max(-1,Math.min(1,.5*(l-r)/den)):0;
-      const frequency=this.sampleRate/(candidate+shift);
+      const frequency=this.sampleRate/(candidate+shift),confidence=Math.max(0,Math.min(1,1-c));
       if(!Number.isFinite(frequency)||frequency<this.minHz||frequency>this.maxHz)return null;
-      return {frequencyHz:frequency,confidence:Math.max(0,Math.min(1,1-cmnd[candidate])),rms,isUsable:1-cmnd[candidate]>=.55};
+      return {frequencyHz:frequency,confidence,rms,isUsable:confidence>=.58};
     }
   }
   class PitchStabilizer {
-    constructor(historySize=3,snapCents=150,snapConfidence=.90,dropoutMs=700){this.size=historySize;this.snapCents=snapCents;this.snapConfidence=snapConfidence;this.dropoutMs=dropoutMs;this.history=[];this.last=null;this.lastAt=0;}
+    constructor(historySize=3,snapCents=150,snapConfidence=.82,dropoutMs=350){this.size=historySize;this.snapCents=snapCents;this.snapConfidence=snapConfidence;this.dropoutMs=dropoutMs;this.history=[];this.last=null;this.lastAt=0;this.pending=[];}
+    setSmoothing(size,jumpCents){this.size=Math.max(1,Math.min(7,size|0));this.snapCents=Math.max(75,Math.min(300,jumpCents));while(this.history.length>this.size)this.history.shift();}
     update(candidate,now=performance.now()){
-      if(!candidate?.isUsable){if(this.last&&now-this.lastAt<=this.dropoutMs)return this.last;this.history=[];this.last=null;this.lastAt=0;return null;}
-      if(this.last){const cents=1200*Math.log2(candidate.frequencyHz/this.last.frequencyHz);if(Math.abs(cents)>=this.snapCents){if(candidate.confidence<this.snapConfidence)return this.last;this.history=[];}}
+      if(!candidate?.isUsable){if(this.last&&now-this.lastAt<=this.dropoutMs)return this.last;this.history=[];this.pending=[];this.last=null;this.lastAt=0;return null;}
+      if(this.last){
+        const cents=1200*Math.log2(candidate.frequencyHz/this.last.frequencyHz);
+        if(Math.abs(cents)>=this.snapCents){
+          const near=this.pending.length&&Math.abs(1200*Math.log2(candidate.frequencyHz/this.pending[this.pending.length-1]))<65;
+          this.pending.push(candidate.frequencyHz);if(this.pending.length>3)this.pending.shift();
+          if(this.pending.length<2||!near||candidate.confidence<this.snapConfidence)return this.last;
+          this.history=[];this.pending=[];
+        }else this.pending=[];
+      }
       this.history.push(candidate);while(this.history.length>this.size)this.history.shift();
-      const sorted=this.history.map(x=>x.frequencyHz).sort((a,b)=>a-b),frequencyHz=this.history.length<this.size?candidate.frequencyHz:sorted[Math.floor(this.history.length/2)];
-      this.last={...candidate,frequencyHz};this.lastAt=now;return this.last;
+      const sorted=this.history.map(x=>Math.log2(x.frequencyHz)).sort((a,b)=>a-b);
+      const logFrequency=sorted[Math.floor(sorted.length/2)];
+      this.last={...candidate,frequencyHz:Math.pow(2,logFrequency)};this.lastAt=now;return this.last;
     }
   }
   class HarmonicAnalyzer {
