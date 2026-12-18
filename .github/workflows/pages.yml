@@ -64,6 +64,13 @@ jobs:
         uses: actions/configure-pages@v5
         with:
           enablement: true
+      - name: Write build metadata
+        env:
+          VERSION: 0.1.0
+          COMMIT: ${{ github.sha }}
+        run: |
+          BUILT_AT=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
+          printf '{"version":"%s","commit":"%s","built_at":"%s"}\n' "$VERSION" "${COMMIT:0:7}" "$BUILT_AT" > build-info.json
       - name: Upload site
         uses: actions/upload-pages-artifact@v3
         with:

@@ -5,6 +5,8 @@ const $=id=>document.getElementById(id);
 const ui={start:$('start'),freeze:$('freeze'),clear:$('clear'),settings:$('settings'),settingsToggle:$('settingsToggle'),note:$('note'),frequency:$('frequency'),status:$('status'),trail:$('trail'),trailValue:$('trailValue'),range:$('range'),rangeValue:$('rangeValue'),smoothing:$('smoothing'),smoothValue:$('smoothValue'),sensitivity:$('sensitivity'),sensitivityValue:$('sensitivityValue')};
 const state={audio:null,analyser:null,stream:null,buffer:null,decimated:null,detector:null,stabilizer:null,history:[],running:false,frozen:false,last:0,pitch:null,lastDetectedPitch:null,lastDetectedVolume:0,volume:0,raf:0,settingsDirty:true};
 const A4=440;
+const buildLabel=document.getElementById('build');
+fetch('./build-info.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('Build info unavailable');return r.json()}).then(b=>{const stamp=new Date(b.built_at).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short',timeZone:'UTC'})+' UTC';buildLabel.textContent='AURALIS · v'+b.version+' · '+b.commit+' · '+stamp}).catch(()=>{buildLabel.textContent='AURALIS · WEB 0.1.0'});
 const midiName=m=>['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'][((m%12)+12)%12]+(Math.floor(m/12)-1);
 function resize(){const r=canvas.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);canvas.width=Math.round(r.width*d);canvas.height=Math.round(r.height*d);ctx.setTransform(d,0,0,d,0,0);draw()}
 new ResizeObserver(resize).observe(canvas);
