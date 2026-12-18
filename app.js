@@ -3,7 +3,7 @@
 const canvas=document.getElementById('scope'),ctx=canvas.getContext('2d');
 const $=id=>document.getElementById(id);
 const ui={start:$('start'),freeze:$('freeze'),clear:$('clear'),settings:$('settings'),settingsToggle:$('settingsToggle'),note:$('note'),frequency:$('frequency'),status:$('status'),trail:$('trail'),trailValue:$('trailValue'),range:$('range'),rangeValue:$('rangeValue'),smoothing:$('smoothing'),smoothValue:$('smoothValue'),sensitivity:$('sensitivity'),sensitivityValue:$('sensitivityValue')};
-const state={audio:null,analyser:null,stream:null,buffer:null,history:[],running:false,frozen:false,last:0,pitch:null,lastDetectedPitch:null,lastDetectedVolume:0,candidatePitch:null,candidateFrames:0,volume:0,raf:0};
+const state={audio:null,analyser:null,stream:null,buffer:null,decimated:null,detector:null,stabilizer:null,history:[],running:false,frozen:false,last:0,pitch:null,lastDetectedPitch:null,lastDetectedVolume:0,candidatePitch:null,candidateFrames:0,volume:0,raf:0};
 const A4=440, minMidi=36;
 const midiName=m=>['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'][((m%12)+12)%12]+(Math.floor(m/12)-1);
 function resize(){const r=canvas.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);canvas.width=Math.round(r.width*d);canvas.height=Math.round(r.height*d);ctx.setTransform(d,0,0,d,0,0);draw()}
@@ -11,61 +11,8 @@ new ResizeObserver(resize).observe(canvas);
 function settings(){ui.trailValue.textContent=ui.trail.value+' s';ui.rangeValue.textContent=midiName(+ui.range.value)+'–'+midiName(+ui.range.value+36);ui.smoothValue.textContent=['Off','Low','Medium','High','Max'][Math.min(4,Math.floor(+ui.smoothing.value/20))];ui.sensitivityValue.textContent=ui.sensitivity.value+' dB';draw()}
 [ui.trail,ui.range,ui.smoothing,ui.sensitivity].forEach(e=>e.addEventListener('input',settings));
 ui.settingsToggle.onclick=()=>ui.settings.hidden=!ui.settings.hidden;
-function detectPitch(data,sampleRate){
- let energy=0;for(let i=0;i<data.length;i++)energy+=data[i]*data[i];
- const rms=Math.sqrt(energy/data.length);
- if(rms<Math.pow(10,+ui.sensitivity.value/20))return {pitch:null,rms,confidence:0};
- // YIN difference function: unlike selecting the largest raw correlation peak,
- // this favors a true period and rejects many attack transients and harmonics.
- const minLag=Math.max(2,Math.floor(sampleRate/1100));
- const maxLag=Math.min(Math.floor(sampleRate/55),Math.floor(data.length/2)-1);
- const difference=new Float32Array(maxLag+1);
- const cmnd=new Float32Array(maxLag+1);
- let cumulative=0;
- for(let lag=1;lag<=maxLag;lag++){
-  let sum=0,n=data.length-lag;
-  for(let i=0;i<n;i+=2){const d=data[i]-data[i+lag];sum+=d*d}
-  difference[lag]=sum;
-  cumulative+=sum;
-  cmnd[lag]=cumulative>0?sum*lag/cumulative:1;
- }
- // Pick the first convincing trough, then follow it to its local minimum.
- let tau=-1;
- for(let lag=minLag;lag<maxLag;lag++){
-  if(cmnd[lag]<.22){
-   tau=lag;
-   while(tau+1<maxLag&&cmnd[tau+1]<cmnd[tau])tau++;
-   break;
-  }
- }
- if(tau<0){
-  let best=.35;
-  for(let lag=minLag;lag<=maxLag;lag++)if(cmnd[lag]<best){best=cmnd[lag];tau=lag}
- }
- if(tau<0)return {pitch:null,rms,confidence:0};
- const a=cmnd[Math.max(minLag,tau-1)],b=cmnd[tau],c=cmnd[Math.min(maxLag,tau+1)];
- const denom=a-2*b+c;
- const shift=Math.max(-.5,Math.min(.5,Math.abs(denom)>1e-9?.5*(a-c)/denom:0));
- const period=tau+shift,freq=sampleRate/period;
- return {pitch:freq>=55&&freq<=1100?freq:null,rms,confidence:1-b};
-}
 function addSample(t,pitch,volume){state.history.push({t,pitch,volume});const cutoff=t-(+ui.trail.value*1000);while(state.history.length&&state.history[0].t<cutoff)state.history.shift()}
-function frame(now){if(!state.running)return;state.raf=requestAnimationFrame(frame);if(!state.frozen&&now-state.last>24){state.last=now;state.analyser.getFloatTimeDomainData(state.buffer);const result=detectPitch(state.buffer,state.audio.sampleRate);const smooth=+ui.smoothing.value/100;
- if(result.pitch&&result.confidence>=.65){
-  const jump=!state.pitch||Math.abs(Math.log2(result.pitch/state.pitch))>.08;
-  if(jump){
-   if(state.candidatePitch&&Math.abs(Math.log2(result.pitch/state.candidatePitch))<.06){state.candidateFrames++;state.candidatePitch=state.candidatePitch*.5+result.pitch*.5}
-   else{state.candidatePitch=result.pitch;state.candidateFrames=1}
-   if(state.candidateFrames>=2){state.pitch=result.pitch;state.candidatePitch=null;state.candidateFrames=0}
-  }else{
-   state.candidatePitch=null;state.candidateFrames=0;
-   state.pitch=state.pitch*(smooth*.82)+result.pitch*(1-smooth*.82);
-  }
- }else{
-  state.candidatePitch=null;state.candidateFrames=0;
-  if(result.rms<.001)state.pitch=null;
- }
- const reliable=!!(result.pitch&&result.confidence>=.75&&!state.candidatePitch);if(reliable){state.lastDetectedPitch=state.pitch;state.lastDetectedVolume=result.rms}state.volume=result.rms;addSample(now,reliable?state.pitch:null,state.volume);updateReadout()}draw(now)}
+function frame(now){if(!state.running)return;state.raf=requestAnimationFrame(frame);if(!state.frozen&&now-state.last>21){state.last=now;state.analyser.getFloatTimeDomainData(state.buffer);for(let i=0;i<2048;i++){const k=i*4;state.decimated[i]=(state.buffer[k]+state.buffer[k+1]+state.buffer[k+2]+state.buffer[k+3])*.25;}const candidate=state.detector.estimate(state.decimated);const stable=state.stabilizer.update(candidate,now);const reliable=!!(candidate?.isUsable&&stable);if(stable){state.pitch=stable.frequencyHz;if(reliable){state.lastDetectedPitch=stable.frequencyHz;state.lastDetectedVolume=stable.rms;}}else{state.pitch=null;}state.volume=candidate?.rms||0;addSample(now,reliable?stable.frequencyHz:null,state.volume);updateReadout()}draw(now)}
 function updateReadout(){if(state.pitch){const midi=69+12*Math.log2(state.pitch/A4),rounded=Math.round(midi);ui.note.textContent=midiName(rounded);ui.frequency.textContent=state.pitch.toFixed(1)+' Hz  ·  '+(midi-rounded>=0?'+':'')+((midi-rounded)*100).toFixed(0)+' cents'}else{ui.note.textContent='—';ui.frequency.textContent='Listening for a clear tone'}}
 function draw(now=performance.now()){
  const w=canvas.clientWidth,h=canvas.clientHeight;if(!w||!h)return;ctx.clearRect(0,0,w,h);
@@ -91,7 +38,7 @@ function draw(now=performance.now()){
  // Subtle leading-time marker
  ctx.beginPath();ctx.moveTo(head,top);ctx.lineTo(head,bottom);ctx.strokeStyle='rgba(103,231,222,.12)';ctx.stroke();
 }
-async function start(){try{if(!navigator.mediaDevices?.getUserMedia)throw Error('Microphone access requires HTTPS or localhost.');state.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});state.audio=new (window.AudioContext||window.webkitAudioContext)();await state.audio.resume();state.analyser=state.audio.createAnalyser();state.analyser.fftSize=4096;state.analyser.smoothingTimeConstant=0;state.audio.createMediaStreamSource(state.stream).connect(state.analyser);state.buffer=new Float32Array(state.analyser.fftSize);state.running=true;state.frozen=false;ui.start.textContent='■ Stop listening';ui.freeze.disabled=false;ui.status.textContent='LISTENING';document.querySelector('.live-indicator').classList.add('on');state.history=[];state.pitch=null;state.lastDetectedPitch=null;state.lastDetectedVolume=0;state.candidatePitch=null;state.candidateFrames=0;state.raf=requestAnimationFrame(frame)}catch(e){ui.frequency.textContent=e.message;ui.status.textContent='MICROPHONE UNAVAILABLE'}}
+async function start(){try{if(!navigator.mediaDevices?.getUserMedia)throw Error('Microphone access requires HTTPS or localhost.');state.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});state.audio=new (window.AudioContext||window.webkitAudioContext)();await state.audio.resume();state.analyser=state.audio.createAnalyser();state.analyser.fftSize=4096;state.analyser.smoothingTimeConstant=0;state.audio.createMediaStreamSource(state.stream).connect(state.analyser);state.buffer=new Float32Array(state.analyser.fftSize);state.decimated=new Float32Array(2048);state.detector=new window.StrobinskiDSP.YinPitchDetector(state.audio.sampleRate/4,55,1100);state.stabilizer=new window.StrobinskiDSP.PitchStabilizer(3,150,.90,700);state.running=true;state.frozen=false;ui.start.textContent='■ Stop listening';ui.freeze.disabled=false;ui.status.textContent='LISTENING';document.querySelector('.live-indicator').classList.add('on');state.history=[];state.pitch=null;state.lastDetectedPitch=null;state.lastDetectedVolume=0;state.candidatePitch=null;state.candidateFrames=0;state.raf=requestAnimationFrame(frame)}catch(e){ui.frequency.textContent=e.message;ui.status.textContent='MICROPHONE UNAVAILABLE'}}
 function stop(){state.running=false;cancelAnimationFrame(state.raf);state.stream?.getTracks().forEach(t=>t.stop());state.audio?.close();state.stream=null;state.audio=null;state.pitch=null;ui.start.textContent='▶ Start listening';ui.freeze.disabled=true;ui.status.textContent='MICROPHONE OFF';document.querySelector('.live-indicator').classList.remove('on');draw()}
 ui.start.onclick=()=>state.running?stop():start();
 ui.freeze.onclick=()=>{state.frozen=!state.frozen;ui.freeze.textContent=state.frozen?'▶ Resume':'Ⅱ Freeze'};
