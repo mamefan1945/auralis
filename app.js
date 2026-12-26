@@ -3,13 +3,21 @@
 const canvas=document.getElementById('scope'),ctx=canvas.getContext('2d');
 const $=id=>document.getElementById(id);
 const ui={start:$('start'),freeze:$('freeze'),clear:$('clear'),settings:$('settings'),settingsToggle:$('settingsToggle'),note:$('note'),frequency:$('frequency'),status:$('status'),trail:$('trail'),trailValue:$('trailValue'),range:$('range'),rangeValue:$('rangeValue'),smoothing:$('smoothing'),smoothValue:$('smoothValue'),sensitivity:$('sensitivity'),sensitivityValue:$('sensitivityValue'),autoRange:$('autoRange'),autoRangeValue:$('autoRangeValue')};
-const state={audio:null,analyser:null,stream:null,buffer:null,decimated:null,detector:null,stabilizer:null,history:[],running:false,frozen:false,last:0,pitch:null,lastDetectedPitch:null,lastDetectedVolume:0,volume:0,raf:0,settingsDirty:true,autoLow:null,autoHigh:null};
+const state={audio:null,analyser:null,stream:null,buffer:null,decimated:null,detector:null,stabilizer:null,history:[],running:false,frozen:false,last:0,pitch:null,lastDetectedPitch:null,lastDetectedVolume:0,volume:0,raf:0,settingsDirty:true,autoLow:null,autoHigh:null,wakeLock:null};
 const A4=440;
 const buildLabel=document.getElementById('build');
 fetch('./build-info.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('Build info unavailable');return r.json()}).then(b=>{const stamp=new Date(b.built_at).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short',timeZone:'UTC'})+' UTC';buildLabel.textContent='AURALIS · v'+b.version+' · '+b.commit+' · '+stamp}).catch(()=>{buildLabel.textContent='AURALIS · WEB 0.1.0'});
 const midiName=m=>['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'][((m%12)+12)%12]+(Math.floor(m/12)-1);
 function resize(){const r=canvas.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);canvas.width=Math.round(r.width*d);canvas.height=Math.round(r.height*d);ctx.setTransform(d,0,0,d,0,0);draw()}
 new ResizeObserver(resize).observe(canvas);
+async function keepScreenAwake(){
+ if(!state.running||document.hidden||!('wakeLock'in navigator)||state.wakeLock)return;
+ try{
+  state.wakeLock=await navigator.wakeLock.request('screen');
+  state.wakeLock.addEventListener('release',()=>{state.wakeLock=null;if(state.running&&!document.hidden)keepScreenAwake()},{once:true});
+ }catch(_){state.wakeLock=null;}
+}
+function releaseScreenWakeLock(){const lock=state.wakeLock;state.wakeLock=null;if(lock)lock.release().catch(()=>{});}
 function sensitivityThreshold(){return Math.pow(10,(+ui.sensitivity.value)/20)}
 function applyDetectionSettings(){
  if(!state.detector||!state.stabilizer)return;
@@ -90,15 +98,15 @@ async function start(){
   state.detector=new window.StrobinskiDSP.YinPitchDetector(state.audio.sampleRate/4,30,2200,.16);
   state.stabilizer=new window.StrobinskiDSP.PitchStabilizer(3,150,.82,350);
   applyDetectionSettings();
-  state.running=true;state.frozen=false;state.last=0;ui.start.textContent='■ Stop listening';ui.freeze.disabled=false;ui.freeze.textContent='Ⅱ Freeze';ui.status.textContent='LISTENING';document.querySelector('.live-indicator').classList.add('on');
+  state.running=true;state.frozen=false;state.last=0;keepScreenAwake();ui.start.textContent='■ Stop listening';ui.freeze.disabled=false;ui.freeze.textContent='Ⅱ Freeze';ui.status.textContent='LISTENING';document.querySelector('.live-indicator').classList.add('on');
   state.history=[];state.pitch=null;state.lastDetectedPitch=null;state.lastDetectedVolume=0;state.raf=requestAnimationFrame(frame);
  }catch(e){state.stream?.getTracks().forEach(t=>t.stop());state.stream=null;ui.frequency.textContent=e.message;ui.status.textContent='MICROPHONE UNAVAILABLE'}
 }
-function stop(){state.running=false;cancelAnimationFrame(state.raf);state.stream?.getTracks().forEach(t=>t.stop());state.audio?.close();state.stream=null;state.audio=null;state.pitch=null;ui.start.textContent='▶ Start listening';ui.freeze.disabled=true;ui.status.textContent='MICROPHONE OFF';document.querySelector('.live-indicator').classList.remove('on');draw()}
+function stop(){state.running=false;releaseScreenWakeLock();cancelAnimationFrame(state.raf);state.stream?.getTracks().forEach(t=>t.stop());state.audio?.close();state.stream=null;state.audio=null;state.pitch=null;ui.start.textContent='▶ Start listening';ui.freeze.disabled=true;ui.status.textContent='MICROPHONE OFF';document.querySelector('.live-indicator').classList.remove('on');draw()}
 ui.start.onclick=()=>state.running?stop():start();
 ui.freeze.onclick=()=>{state.frozen=!state.frozen;ui.freeze.textContent=state.frozen?'▶ Resume':'Ⅱ Freeze'};
 ui.clear.onclick=()=>{state.history=[];draw()};
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&state.running)stop()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&state.running)stop();else if(!document.hidden&&state.running)keepScreenAwake()});
 if('serviceWorker'in navigator&&location.protocol.startsWith('http'))window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));
 settings();resize();
 })();
