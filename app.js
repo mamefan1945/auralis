@@ -2,8 +2,8 @@
 'use strict';
 const canvas=document.getElementById('scope'),ctx=canvas.getContext('2d');
 const $=id=>document.getElementById(id);
-const ui={start:$('start'),freeze:$('freeze'),clear:$('clear'),settings:$('settings'),settingsToggle:$('settingsToggle'),note:$('note'),frequency:$('frequency'),status:$('status'),trail:$('trail'),trailValue:$('trailValue'),range:$('range'),rangeValue:$('rangeValue'),smoothing:$('smoothing'),smoothValue:$('smoothValue'),sensitivity:$('sensitivity'),sensitivityValue:$('sensitivityValue')};
-const state={audio:null,analyser:null,stream:null,buffer:null,decimated:null,detector:null,stabilizer:null,history:[],running:false,frozen:false,last:0,pitch:null,lastDetectedPitch:null,lastDetectedVolume:0,volume:0,raf:0,settingsDirty:true};
+const ui={start:$('start'),freeze:$('freeze'),clear:$('clear'),settings:$('settings'),settingsToggle:$('settingsToggle'),note:$('note'),frequency:$('frequency'),status:$('status'),trail:$('trail'),trailValue:$('trailValue'),range:$('range'),rangeValue:$('rangeValue'),smoothing:$('smoothing'),smoothValue:$('smoothValue'),sensitivity:$('sensitivity'),sensitivityValue:$('sensitivityValue'),autoRange:$('autoRange'),autoRangeValue:$('autoRangeValue')};
+const state={audio:null,analyser:null,stream:null,buffer:null,decimated:null,detector:null,stabilizer:null,history:[],running:false,frozen:false,last:0,pitch:null,lastDetectedPitch:null,lastDetectedVolume:0,volume:0,raf:0,settingsDirty:true,autoLow:null,autoHigh:null};
 const A4=440;
 const buildLabel=document.getElementById('build');
 fetch('./build-info.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('Build info unavailable');return r.json()}).then(b=>{const stamp=new Date(b.built_at).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short',timeZone:'UTC'})+' UTC';buildLabel.textContent='AURALIS · v'+b.version+' · '+b.commit+' · '+stamp}).catch(()=>{buildLabel.textContent='AURALIS · WEB 0.1.0'});
@@ -21,11 +21,14 @@ function applyDetectionSettings(){
 function settings(){
  ui.trailValue.textContent=ui.trail.value+' s';
  ui.rangeValue.textContent=midiName(+ui.range.value)+'–'+midiName(+ui.range.value+36);
+ ui.autoRangeValue.textContent=ui.autoRange.checked?'On':'Off';
+ ui.range.disabled=ui.autoRange.checked;
  ui.smoothValue.textContent=['Off','Low','Medium','High','Max'][Math.min(4,Math.floor(+ui.smoothing.value/20))];
  ui.sensitivityValue.textContent=ui.sensitivity.value+' dB';
  applyDetectionSettings();draw();
 }
 [ui.trail,ui.range,ui.smoothing,ui.sensitivity].forEach(e=>e.addEventListener('input',settings));
+ui.autoRange.addEventListener('change',()=>{state.autoLow=null;state.autoHigh=null;settings()});
 ui.settingsToggle.onclick=()=>ui.settings.hidden=!ui.settings.hidden;
 function addSample(t,pitch,volume){state.history.push({t,pitch,volume});const cutoff=t-(+ui.trail.value*1000);while(state.history.length&&state.history[0].t<cutoff)state.history.shift()}
 function updateReadout(){
@@ -53,9 +56,24 @@ function frame(now){
 }
 function draw(now=performance.now()){
  const w=canvas.clientWidth,h=canvas.clientHeight;if(!w||!h)return;ctx.clearRect(0,0,w,h);
- const low=+ui.range.value,high=low+36,trail=+ui.trail.value*1000,head=w*.88,top=28,bottom=h-28,plotH=bottom-top;
- for(let m=low;m<=high;m+=3){const y=bottom-(m-low)/(high-low)*plotH;ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.strokeStyle=m%12===0?'rgba(112,164,184,.16)':'rgba(112,164,184,.065)';ctx.lineWidth=m%12===0?1:.7;ctx.stroke();if(m%12===0){ctx.fillStyle='rgba(119,153,174,.5)';ctx.font='10px monospace';ctx.fillText(midiName(m),w-34,y-5)}}
- const visible=state.history.filter(p=>p.t>=now-trail),yFor=f=>{const m=69+12*Math.log2(f/A4);return bottom-(m-low)/(high-low)*plotH};
+ const trail=+ui.trail.value*1000,head=w*.88,top=28,bottom=h-28,plotH=bottom-top;
+ let low=+ui.range.value,high=low+36;
+ if(ui.autoRange.checked){
+  const pitches=state.history.filter(p=>p.pitch&&p.t>=now-trail).map(p=>69+12*Math.log2(p.pitch/A4));
+  if(pitches.length){
+   const min=Math.min(...pitches),max=Math.max(...pitches);
+   let targetLow=Math.floor((min-8)/12)*12,targetHigh=Math.ceil((max+8)/12)*12;
+   if(targetHigh-targetLow<24){const center=(targetLow+targetHigh)/2;targetLow=Math.floor((center-12)/12)*12;targetHigh=targetLow+24;}
+   if(targetHigh-targetLow>60){const center=(min+max)/2;targetLow=Math.floor((center-30)/12)*12;targetHigh=targetLow+60;}
+   targetLow=Math.max(12,Math.min(84,targetLow));targetHigh=Math.min(108,Math.max(targetLow+24,targetHigh));
+   if(state.autoLow===null){state.autoLow=targetLow;state.autoHigh=targetHigh;}
+   else{state.autoLow+=(targetLow-state.autoLow)*.12;state.autoHigh+=(targetHigh-state.autoHigh)*.12;}
+  }
+  if(state.autoLow!==null){low=state.autoLow;high=state.autoHigh;}
+ }
+ const span=high-low,step=span<=30?3:span<=48?6:12;const first=Math.ceil(low/step)*step;
+ for(let m=first;m<=high;m+=step){const y=bottom-(m-low)/span*plotH;ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.strokeStyle=m%12===0?'rgba(112,164,184,.16)':'rgba(112,164,184,.065)';ctx.lineWidth=m%12===0?1:.7;ctx.stroke();if(m%12===0){ctx.fillStyle='rgba(119,153,174,.5)';ctx.font='10px monospace';ctx.fillText(midiName(m),w-34,y-5)}}
+ const visible=state.history.filter(p=>p.t>=now-trail),yFor=f=>{const m=69+12*Math.log2(f/A4);return bottom-(m-low)/span*plotH};
  for(let i=1;i<visible.length;i++){const a=visible[i-1],b=visible[i];if(!a.pitch||!b.pitch)continue;const x1=head-(now-a.t)/trail*head,x2=head-(now-b.t)/trail*head;if(x2<0||x1>head)continue;const intensity=Math.min(1,b.volume/.09);ctx.beginPath();ctx.moveTo(x1,yFor(a.pitch));ctx.lineTo(x2,yFor(b.pitch));ctx.strokeStyle='rgba(91,226,222,'+(.12+intensity*.78)+')';ctx.lineWidth=1.5+intensity*2.2;ctx.shadowColor='#4fe8df';ctx.shadowBlur=3+intensity*15;ctx.stroke();ctx.shadowBlur=0}
  // Keep the marker at the last reliable pitch; null samples break the trace.
  if(state.lastDetectedPitch){const y=yFor(state.lastDetectedPitch),intensity=Math.min(1,state.lastDetectedVolume/.09),radius=4+intensity*5,glow=ctx.createRadialGradient(head,y,1,head,y,14+intensity*26);glow.addColorStop(0,'rgba(207,255,250,1)');glow.addColorStop(.18,'rgba(94,246,229,.95)');glow.addColorStop(1,'rgba(62,220,220,0)');ctx.fillStyle=glow;ctx.beginPath();ctx.arc(head,y,14+intensity*26,0,Math.PI*2);ctx.fill();ctx.fillStyle='#eaffff';ctx.shadowColor='#62fff0';ctx.shadowBlur=12+intensity*30;ctx.beginPath();ctx.arc(head,y,radius,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0}

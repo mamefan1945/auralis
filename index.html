@@ -17,7 +17,8 @@
 <section class="transport"><button id="start" class="primary"><span>▶</span> Start listening</button><button id="freeze" disabled>Ⅱ Freeze</button><button id="clear" title="Clear history">↺</button></section>
 <section id="settings" class="settings" hidden>
 <div class="setting"><label for="trail">Trail duration <output id="trailValue">5 s</output></label><input id="trail" type="range" min="1" max="20" value="5"></div>
-<div class="setting"><label for="range">Pitch range <output id="rangeValue">C2–C7</output></label><input id="range" type="range" min="24" max="60" value="36"></div>
+<div class="setting auto-range-setting"><label for="autoRange">Auto-scale pitch range <output id="autoRangeValue">On</output></label><input id="autoRange" type="checkbox" checked></div>
+<div class="setting"><label for="range">Manual range start <output id="rangeValue">C3–C6</output></label><input id="range" type="range" min="24" max="60" value="48"></div>
 <div class="setting"><label for="smoothing">Smoothing <output id="smoothValue">Medium</output></label><input id="smoothing" type="range" min="0" max="90" value="45"></div>
 <div class="setting"><label for="sensitivity">Input sensitivity <output id="sensitivityValue">-55 dB</output></label><input id="sensitivity" type="range" min="-75" max="-25" value="-55"></div>
 </section>
