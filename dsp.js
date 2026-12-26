@@ -31,6 +31,61 @@
       return {frequencyHz:frequency,confidence,rms,isUsable:confidence>=.58};
     }
   }
+  class GuitarPitchDetector {
+    constructor(sampleRate,minHz=75,maxHz=1100){
+      this.sampleRate=sampleRate;this.minHz=minHz;this.maxHz=maxHz;
+      this.previous=null;this.lastFrequency=null;this.lastAt=0;
+      this.re=new Float64Array(2048);this.im=new Float64Array(2048);
+      this.magnitude=new Float32Array(1025);
+    }
+    estimate(samples,now=performance.now()){
+      const n=Math.min(samples.length,2048),offset=samples.length-n;
+      if(n!==2048)return null;
+      let mean=0;for(let i=0;i<n;i++)mean+=samples[offset+i];mean/=n;
+      let energy=0;
+      for(let i=0;i<n;i++){const v=samples[offset+i]-mean;energy+=v*v;this.re[i]=v*(.5-.5*Math.cos(2*Math.PI*i/(n-1)));this.im[i]=0;}
+      const rms=Math.sqrt(energy/n);if(rms<.00015)return null;
+      this.fft();
+      for(let b=0;b<=1024;b++)this.magnitude[b]=Math.hypot(this.re[b],this.im[b]);
+      const binHz=this.sampleRate/n,prev=this.previous,best={score:0,frequency:0,novelty:0};
+      // Score plausible guitar fundamentals by their harmonic energy and, most
+      // importantly, energy newly appearing since the previous analysis frame.
+      for(let f=this.minHz;f<=this.maxHz;f+=binHz*.5){
+        let energyScore=0,attackScore=0,used=0;
+        for(let h=1;h<=6;h++){
+          const hz=f*h;if(hz>=this.sampleRate*.47)break;
+          const b=Math.round(hz/binHz);if(b<2||b>1022)continue;
+          const mag=Math.max(this.magnitude[b-1],this.magnitude[b],this.magnitude[b+1]);
+          const old=prev?Math.max(prev[b-1],prev[b],prev[b+1]):0;
+          const weight=1/Math.pow(h,.82);
+          energyScore+=mag*weight;
+          attackScore+=Math.max(0,mag-old*.92)*weight;
+          used++;
+        }
+        if(used<2)continue;
+        const score=energyScore*(.28+Math.min(2.8,attackScore/(energyScore+1e-9))*1.15);
+        if(score>best.score){best.score=score;best.frequency=f;best.novelty=attackScore/(energyScore+1e-9);}
+      }
+      this.previous=this.magnitude.slice();
+      if(!best.frequency||best.score<rms*2.2)return null;
+      let frequency=best.frequency;
+      // A fresh pluck is allowed to replace a ringing note immediately.
+      if(this.lastFrequency&&now-this.lastAt<90&&best.novelty<.035){
+        frequency=this.lastFrequency;
+      }else{
+        if(this.lastFrequency&&Math.abs(1200*Math.log2(frequency/this.lastFrequency))<42)
+          frequency=this.lastFrequency*.35+frequency*.65;
+        this.lastFrequency=frequency;this.lastAt=now;
+      }
+      return {frequencyHz:frequency,confidence:Math.min(1,.62+best.novelty),rms,isUsable:true};
+    }
+    fft(){
+      const re=this.re,im=this.im,n=2048;let j=0;
+      for(let i=1;i<n;i++){let bit=n>>1;for(;j&bit;bit>>=1)j^=bit;j^=bit;if(i<j){[re[i],re[j]]=[re[j],re[i]];[im[i],im[j]]=[im[j],im[i]];}}
+      for(let len=2;len<=n;len<<=1){const a=-2*Math.PI/len,cr=Math.cos(a),ci=Math.sin(a);for(let s=0;s<n;s+=len){let wr=1,wi=0;for(let o=0;o<len/2;o++){const e=s+o,k=e+len/2,tr=wr*re[k]-wi*im[k],ti=wr*im[k]+wi*re[k];re[k]=re[e]-tr;im[k]=im[e]-ti;re[e]+=tr;im[e]+=ti;const nr=wr*cr-wi*ci;wi=wr*ci+wi*cr;wr=nr;}}}
+    }
+    reset(){this.previous=null;this.lastFrequency=null;this.lastAt=0;}
+  }
   class PitchStabilizer {
     constructor(historySize=3,snapCents=150,snapConfidence=.82,dropoutMs=350){this.size=historySize;this.snapCents=snapCents;this.snapConfidence=snapConfidence;this.dropoutMs=dropoutMs;this.history=[];this.last=null;this.lastAt=0;this.pending=[];}
     setSmoothing(size,jumpCents){this.size=Math.max(1,Math.min(7,size|0));this.snapCents=Math.max(75,Math.min(300,jumpCents));while(this.history.length>this.size)this.history.shift();}
@@ -70,5 +125,5 @@
     fft(re,im){const n=re.length;let j=0;for(let i=1;i<n;i++){let bit=n>>1;for(;j&bit;bit>>=1)j^=bit;j^=bit;if(i<j){[re[i],re[j]]=[re[j],re[i]];[im[i],im[j]]=[im[j],im[i]];}}for(let len=2;len<=n;len<<=1){const a=-2*Math.PI/len,cr=Math.cos(a),ci=Math.sin(a);for(let s=0;s<n;s+=len){let wr=1,wi=0;for(let o=0;o<len/2;o++){const e=s+o,k=e+len/2,tr=wr*re[k]-wi*im[k],ti=wr*im[k]+wi*re[k];re[k]=re[e]-tr;im[k]=im[e]-ti;re[e]+=tr;im[e]+=ti;const nr=wr*cr-wi*ci;wi=wr*ci+wi*cr;wr=nr;}}}}
   }
   function strobeMarkerCounts(density=4){const scale=Math.max(2,Math.min(8,density))/4;return [256,128,64,32,16,8,4].map(n=>Math.max(2,Math.round(n*scale)));}
-  window.StrobinskiDSP={YinPitchDetector,PitchStabilizer,HarmonicAnalyzer,strobeMarkerCounts};
+  window.StrobinskiDSP={YinPitchDetector,GuitarPitchDetector,PitchStabilizer,HarmonicAnalyzer,strobeMarkerCounts};
 })();
