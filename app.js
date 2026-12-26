@@ -50,9 +50,10 @@ function frame(now){
   state.last=now;state.analyser.getFloatTimeDomainData(state.buffer);
   // Four-sample box decimation preserves the full 8192-sample analysis window.
   for(let i=0;i<state.decimated.length;i++){const k=i*4;state.decimated[i]=(state.buffer[k]+state.buffer[k+1]+state.buffer[k+2]+state.buffer[k+3])*.25}
-  const measured=state.guitarDetector.estimate(state.decimated,now)||state.detector.estimate(state.decimated);
+  const guitarMeasured=state.guitarDetector.estimate(state.decimated,now);
+  const measured=guitarMeasured||state.detector.estimate(state.decimated);
   const candidate=measured&&measured.rms>=sensitivityThreshold()?measured:null;
-  const stable=state.stabilizer.update(candidate,now);
+  const stable=guitarMeasured?guitarMeasured:state.stabilizer.update(candidate,now);
   const reliable=!!(candidate?.isUsable&&stable);
   state.pitch=reliable?stable.frequencyHz:null;
   if(reliable){state.lastDetectedPitch=stable.frequencyHz;state.lastDetectedVolume=candidate.rms}

@@ -70,7 +70,7 @@
       if(!best.frequency||best.score<rms*2.2)return null;
       let frequency=best.frequency;
       // A fresh pluck is allowed to replace a ringing note immediately.
-      if(this.lastFrequency&&now-this.lastAt<90&&best.novelty<.035){
+      if(this.lastFrequency&&best.novelty<.055){
         frequency=this.lastFrequency;
       }else{
         if(this.lastFrequency&&Math.abs(1200*Math.log2(frequency/this.lastFrequency))<42)
